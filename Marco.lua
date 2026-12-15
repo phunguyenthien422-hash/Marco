@@ -132,6 +132,7 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
+-- ONLY touch 3D parts/effects inside workspace; never hide skill bars or GUI elements
 local function FixLag()
     pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
     pcall(function()
@@ -142,6 +143,7 @@ local function FixLag()
         end
     end)
     local function clean(o)
+        if o:IsA("GuiObject") or o:IsA("ScreenGui") then return end
         pcall(function()
             if o:IsA("BasePart") then
                 o.Material = Enum.Material.SmoothPlastic
@@ -172,7 +174,10 @@ local function HideKillBanners()
     local function hide(o)
         if not o:IsA("GuiObject") or o:IsDescendantOf(Gui) then return end
         local n = string.lower(o.Name)
-        local hit = string.find(n, "kill", 1, true) or string.find(n, "ko", 1, true) or string.find(n, "defeat", 1, true) or string.find(n, "bounty", 1, true) or string.find(n, "notify", 1, true)
+        if string.find(n, "skill", 1, true) or string.find(n, "ability", 1, true) or string.find(n, "hotbar", 1, true) or string.find(n, "tool", 1, true) then
+            return
+        end
+        local hit = string.find(n, "kill", 1, true) or string.find(n, "ko", 1, true) or string.find(n, "defeat", 1, true) or string.find(n, "bounty", 1, true)
         if not hit and o:IsA("TextLabel") then
             local tx = string.lower(o.Text or "")
             hit = string.find(tx, "ha guc", 1, true) or string.find(tx, "tieu diet", 1, true) or string.find(tx, "defeated", 1, true)
@@ -203,17 +208,8 @@ local function MkBtn(parent, txt, size, pos, col, z)
     return b
 end
 
-local ToggleHub = MkBtn(Gui, "[X] AN HUB", UDim2.new(0, 110, 0, 36), UDim2.new(0.04, 0, 0.22, 0), Color3.fromRGB(28, 28, 36), 50)
-ToggleHub.Active = true
-ToggleHub.Draggable = true
-
-local AutoBtn = MkBtn(Gui, "AUTO COMBO", UDim2.new(0, 140, 0, 46), UDim2.new(0.75, 0, 0.45, 0), Color3.fromRGB(0, 200, 130), 50)
-AutoBtn.TextColor3 = Color3.fromRGB(15, 15, 20)
-AutoBtn.Visible = S.Armed
-AutoBtn.Active = true
-AutoBtn.Draggable = true
-
 local Panel = Instance.new("Frame")
+Panel.Name = "MainPanel"
 Panel.Size = UDim2.new(0, 450, 0, 390)
 Panel.Position = UDim2.new(0.5, -225, 0.5, -195)
 Panel.BackgroundColor3 = Color3.fromRGB(18, 18, 23)
@@ -223,6 +219,16 @@ Panel.Active = true
 Panel.Draggable = true
 Panel.Parent = Gui
 Instance.new("UICorner", Panel).CornerRadius = UDim.new(0, 10)
+
+local ToggleHub = MkBtn(Gui, "[X] AN HUB", UDim2.new(0, 114, 0, 38), UDim2.new(0.04, 0, 0.22, 0), Color3.fromRGB(28, 28, 36), 100)
+ToggleHub.Active = true
+ToggleHub.Draggable = true
+
+local AutoBtn = MkBtn(Gui, "AUTO COMBO", UDim2.new(0, 140, 0, 46), UDim2.new(0.75, 0, 0.45, 0), Color3.fromRGB(0, 200, 130), 100)
+AutoBtn.TextColor3 = Color3.fromRGB(15, 15, 20)
+AutoBtn.Visible = S.Armed
+AutoBtn.Active = true
+AutoBtn.Draggable = true
 
 local Info = Instance.new("TextLabel")
 Info.Size = UDim2.new(1, -90, 0, 34)
@@ -307,7 +313,7 @@ for _, cat in ipairs(Cats) do
         local id = cat.Name .. "_" .. k
         local btn = MkBtn(row, k, UDim2.new(0, 54, 0, 28), UDim2.new(0, 88 + (idx - 1) * 60, 0.5, -14), Color3.fromRGB(40, 40, 50), 20)
         S.Btns[id] = { obj = btn, key = k }
-        btn.Activated:Connect(function()
+        local function onPick()
             local found
             for i = 1, #S.Queue do if S.Queue[i].Id == id then found = i break end end
             if found then
@@ -318,7 +324,8 @@ for _, cat in ipairs(Cats) do
                 S.Sel = #S.Queue
             end
             RefreshUI()
-        end)
+        end
+        btn.MouseButton1Click:Connect(onPick)
     end
 end
 
@@ -328,38 +335,40 @@ local function SetOpen(v)
     ToggleHub.Text = v and "[X] AN HUB" or "[+] MO HUB"
 end
 
-ToggleHub.Activated:Connect(function() SetOpen(not S.Open) end)
-ClearB.Activated:Connect(function() table.clear(S.Queue) RefreshUI() end)
-HoldB.Activated:Connect(function()
+ToggleHub.MouseButton1Click:Connect(function() SetOpen(not S.Open) end)
+ToggleHub.TouchTap:Connect(function() SetOpen(not S.Open) end)
+
+ClearB.MouseButton1Click:Connect(function() table.clear(S.Queue) RefreshUI() end)
+HoldB.MouseButton1Click:Connect(function()
     if #S.Queue == 0 then return end
     local step = S.Queue[S.Sel or #S.Queue]
     if step then step.Hold = not step.Hold RefreshUI() end
 end)
-AimB.Activated:Connect(function()
+AimB.MouseButton1Click:Connect(function()
     S.Aim = not S.Aim
     AimB.Text = S.Aim and "AIM: ON" or "AIM: OFF"
     AimB.BackgroundColor3 = S.Aim and Color3.fromRGB(0, 145, 220) or Color3.fromRGB(65, 65, 78)
 end)
-LagB.Activated:Connect(function()
+LagB.MouseButton1Click:Connect(function()
     S.Lag = not S.Lag
     if S.Lag then FixLag() end
     LagB.Text = S.Lag and "FIX LAG: ON" or "FIX LAG: OFF"
     LagB.BackgroundColor3 = S.Lag and Color3.fromRGB(105, 45, 200) or Color3.fromRGB(65, 65, 78)
 end)
-KillB.Activated:Connect(function()
+KillB.MouseButton1Click:Connect(function()
     S.NoKill = not S.NoKill
     if S.NoKill then HideKillBanners() end
     KillB.Text = S.NoKill and "XOA KILL: ON" or "XOA KILL: OFF"
     KillB.BackgroundColor3 = S.NoKill and Color3.fromRGB(205, 90, 30) or Color3.fromRGB(65, 65, 78)
 end)
-ArmB.Activated:Connect(function()
+ArmB.MouseButton1Click:Connect(function()
     S.Armed = not S.Armed
     ArmB.Text = S.Armed and "MACRO: ON" or "MACRO: OFF"
     ArmB.BackgroundColor3 = S.Armed and Color3.fromRGB(0, 185, 110) or Color3.fromRGB(200, 50, 60)
     AutoBtn.Visible = S.Armed
     if S.Armed then SetOpen(false) end
 end)
-AutoBtn.Activated:Connect(function()
+AutoBtn.MouseButton1Click:Connect(function()
     if S.Armed and not S.Running then
         AutoBtn.Text = "DANG CHAY..."
         task.spawn(function() RunCombo() AutoBtn.Text = "AUTO COMBO" end)
