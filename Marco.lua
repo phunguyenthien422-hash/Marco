@@ -23,10 +23,24 @@ for _, v in ipairs(RootUi:GetChildren()) do
 end
 
 local S = {
-    Open = true, Armed = true, Aim = true, Lag = true, NoKill = true,
-    Running = false, HoldSec = 0.65, TapSec = 0.035, Settle = 0.05, Gap = 0.14,
-    Range = 175, ScanRate = 0.12, LastScan = 0, Target = nil, Sel = nil,
-    Queue = {}, Btns = {}, Conns = {}
+    Open = true,
+    Armed = true,
+    Aim = true,
+    Lag = true,
+    NoKill = true,
+    Running = false,
+    HoldSec = 1.35,      -- Longer hold so skills like Light X finish charging
+    TapSec = 0.04,
+    Settle = 0.05,
+    Gap = 0.14,
+    Range = 220,
+    ScanRate = 0.05,
+    LastScan = 0,
+    Target = nil,
+    Sel = nil,
+    Queue = {},
+    Btns = {},
+    Conns = {}
 }
 
 local Cats = {
@@ -42,6 +56,50 @@ local Hints = {
     Sword = {"Sword", "Katana", "Blade"},
     Gun   = {"Gun", "Rifle", "Pistol", "Bow"}
 }
+
+-- Drag-safe button helper: ignores click if finger/mouse dragged more than 8px
+local function MakeDragSafe(btn, onTap)
+    local dragging = false
+    local moved = false
+    local startPos = Vector2.zero
+    local originGuiPos = btn.Position
+
+    btn.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            moved = false
+            startPos = Vector2.new(inp.Position.X, inp.Position.Y)
+            originGuiPos = btn.Position
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(inp)
+        if not dragging then return end
+        if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
+            local cur = Vector2.new(inp.Position.X, inp.Position.Y)
+            local delta = cur - startPos
+            if delta.Magnitude > 8 then
+                moved = true
+                btn.Position = UDim2.new(
+                    originGuiPos.X.Scale,
+                    originGuiPos.X.Offset + delta.X,
+                    originGuiPos.Y.Scale,
+                    originGuiPos.Y.Offset + delta.Y
+                )
+            end
+        end
+    end)
+
+    UserInputService.InputEnded:Connect(function(inp)
+        if not dragging then return end
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+            if not moved and onTap then
+                onTap()
+            end
+        end
+    end)
+end
 
 local function EquipCat(cat)
     local c = LP.Character
@@ -64,75 +122,154 @@ local function EquipCat(cat)
     return false
 end
 
+local function GetAimPart(model)
+    if not model then return nil end
+    return model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model:FindFirstChild("Head")
+end
+
 local function FindTarget(force)
     if not S.Aim then S.Target = nil return nil end
     local now = os.clock()
     if not force and (now - S.LastScan) < S.ScanRate then return S.Target end
     S.LastScan = now
+
     local c = LP.Character
-    local r = c and c:FindFirstChild("HumanoidRootPart")
+    local r = c and GetAimPart(c)
     if not r then S.Target = nil return nil end
+
     local p0 = r.Position
     local best, bestSq = nil, S.Range * S.Range
+
     local function scan(m)
         if not m or m == c then return end
-        local tr = m:FindFirstChild("HumanoidRootPart")
+        local part = GetAimPart(m)
         local th = m:FindFirstChildOfClass("Humanoid")
-        if tr and th and th.Health > 0 then
-            local d = tr.Position - p0
+        if part and th and th.Health > 0 then
+            local d = part.Position - p0
             local sq = d.X*d.X + d.Y*d.Y + d.Z*d.Z
-            if sq <= bestSq then bestSq = sq best = tr end
+            if sq <= bestSq then
+                bestSq = sq
+                best = part
+            end
         end
     end
-    for _, pl in ipairs(Players:GetPlayers()) do if pl ~= LP then scan(pl.Character) end end
+
+    for _, pl in ipairs(Players:GetPlayers()) do
+        if pl ~= LP then scan(pl.Character) end
+    end
+
     local ef = workspace:FindFirstChild("Enemies")
-    if ef then for _, e in ipairs(ef:GetChildren()) do scan(e) end end
+    if ef then
+        for _, e in ipairs(ef:GetChildren()) do scan(e) end
+    end
+
     S.Target = best
     return best
+end
+
+-- Aim directly at target continuously during combo & hold skills
+local function AimAtTargetPart(part)
+    if not S.Aim or not part or not part.Parent then return end
+    local curCam = workspace.CurrentCamera
+    if not curCam then return end
+    pcall(function()
+        curCam.CameraType = Enum.CameraType.Custom
+        local camPos = curCam.CFrame.Position
+        curCam.CFrame = CFrame.lookAt(camPos, part.Position)
+    end)
+
+    local char = LP.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if root then
+        pcall(function()
+            local lookFlat = Vector3.new(part.Position.X, root.Position.Y, part.Position.Z)
+            if (lookFlat - root.Position).Magnitude > 0.05 then
+                root.CFrame = CFrame.lookAt(root.Position, lookFlat)
+            end
+        end)
+    end
 end
 
 local function PressKey(key, hold)
     if not VIM then return end
     local kc = Enum.KeyCode[key]
     if not kc then return end
-    local t = hold and S.HoldSec or S.TapSec
+    local totalTime = hold and S.HoldSec or S.TapSec
+    local elapsed = 0
+
     pcall(function() VIM:SendKeyEvent(true, kc, false, game) end)
-    task.wait(t)
+    while elapsed < totalTime do
+        if S.Aim then
+            local liveTarget = FindTarget(false) or S.Target
+            if liveTarget and liveTarget.Parent then
+                S.Target = liveTarget
+                AimAtTargetPart(liveTarget)
+            end
+        end
+        local dt = task.wait(0.03)
+        elapsed += (dt or 0.03)
+    end
     pcall(function() VIM:SendKeyEvent(false, kc, false, game) end)
 end
 
 local function RunCombo()
     if S.Running or #S.Queue == 0 then return end
     S.Running = true
+
     local chain = {}
     for i = 1, #S.Queue do
         local x = S.Queue[i]
         chain[i] = { Cat = x.Cat, Key = x.Key, Hold = x.Hold }
     end
+
     S.Target = FindTarget(true)
+
     for i = 1, #chain do
         if not S.Armed then break end
         local step = chain[i]
+
         if S.Aim then
-            local t = FindTarget(false)
-            if t and t.Parent then S.Target = t end
+            local t = FindTarget(true) or S.Target
+            if t and t.Parent then
+                S.Target = t
+                AimAtTargetPart(t)
+            end
         end
+
         EquipCat(step.Cat)
-        if S.Settle > 0 then task.wait(S.Settle) end
+        if S.Settle > 0 then
+            local sElapsed = 0
+            while sElapsed < S.Settle do
+                if S.Aim and S.Target and S.Target.Parent then
+                    AimAtTargetPart(S.Target)
+                end
+                sElapsed += (task.wait(0.02) or 0.02)
+            end
+        end
+
         PressKey(step.Key, step.Hold)
-        if i < #chain and S.Gap > 0 then task.wait(S.Gap) end
+
+        if i < #chain and S.Gap > 0 then
+            local gElapsed = 0
+            while gElapsed < S.Gap do
+                if S.Aim and S.Target and S.Target.Parent then
+                    AimAtTargetPart(S.Target)
+                end
+                gElapsed += (task.wait(0.02) or 0.02)
+            end
+        end
     end
+
     S.Target = nil
     S.Running = false
 end
 
 RunService.RenderStepped:Connect(function()
-    if S.Running and S.Aim and S.Target and S.Target.Parent and Cam then
-        pcall(function() Cam.CFrame = CFrame.lookAt(Cam.CFrame.Position, S.Target.Position) end)
+    if S.Running and S.Aim and S.Target and S.Target.Parent then
+        AimAtTargetPart(S.Target)
     end
 end)
 
--- ONLY touch 3D parts/effects inside workspace; never hide skill bars or GUI elements
 local function FixLag()
     pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
     pcall(function()
@@ -216,19 +353,17 @@ Panel.BackgroundColor3 = Color3.fromRGB(18, 18, 23)
 Panel.ZIndex = 10
 Panel.Visible = S.Open
 Panel.Active = true
-Panel.Draggable = true
 Panel.Parent = Gui
 Instance.new("UICorner", Panel).CornerRadius = UDim.new(0, 10)
+MakeDragSafe(Panel, nil)
 
 local ToggleHub = MkBtn(Gui, "[X] AN HUB", UDim2.new(0, 114, 0, 38), UDim2.new(0.04, 0, 0.22, 0), Color3.fromRGB(28, 28, 36), 100)
 ToggleHub.Active = true
-ToggleHub.Draggable = true
 
 local AutoBtn = MkBtn(Gui, "AUTO COMBO", UDim2.new(0, 140, 0, 46), UDim2.new(0.75, 0, 0.45, 0), Color3.fromRGB(0, 200, 130), 100)
 AutoBtn.TextColor3 = Color3.fromRGB(15, 15, 20)
 AutoBtn.Visible = S.Armed
 AutoBtn.Active = true
-AutoBtn.Draggable = true
 
 local Info = Instance.new("TextLabel")
 Info.Size = UDim2.new(1, -90, 0, 34)
@@ -313,7 +448,7 @@ for _, cat in ipairs(Cats) do
         local id = cat.Name .. "_" .. k
         local btn = MkBtn(row, k, UDim2.new(0, 54, 0, 28), UDim2.new(0, 88 + (idx - 1) * 60, 0.5, -14), Color3.fromRGB(40, 40, 50), 20)
         S.Btns[id] = { obj = btn, key = k }
-        local function onPick()
+        btn.Activated:Connect(function()
             local found
             for i = 1, #S.Queue do if S.Queue[i].Id == id then found = i break end end
             if found then
@@ -324,8 +459,7 @@ for _, cat in ipairs(Cats) do
                 S.Sel = #S.Queue
             end
             RefreshUI()
-        end
-        btn.MouseButton1Click:Connect(onPick)
+        end)
     end
 end
 
@@ -335,44 +469,46 @@ local function SetOpen(v)
     ToggleHub.Text = v and "[X] AN HUB" or "[+] MO HUB"
 end
 
-ToggleHub.MouseButton1Click:Connect(function() SetOpen(not S.Open) end)
-ToggleHub.TouchTap:Connect(function() SetOpen(not S.Open) end)
+MakeDragSafe(ToggleHub, function()
+    SetOpen(not S.Open)
+end)
 
-ClearB.MouseButton1Click:Connect(function() table.clear(S.Queue) RefreshUI() end)
-HoldB.MouseButton1Click:Connect(function()
+MakeDragSafe(AutoBtn, function()
+    if S.Armed and not S.Running then
+        AutoBtn.Text = "DANG CHAY..."
+        task.spawn(function() RunCombo() AutoBtn.Text = "AUTO COMBO" end)
+    end
+end)
+
+ClearB.Activated:Connect(function() table.clear(S.Queue) RefreshUI() end)
+HoldB.Activated:Connect(function()
     if #S.Queue == 0 then return end
     local step = S.Queue[S.Sel or #S.Queue]
     if step then step.Hold = not step.Hold RefreshUI() end
 end)
-AimB.MouseButton1Click:Connect(function()
+AimB.Activated:Connect(function()
     S.Aim = not S.Aim
     AimB.Text = S.Aim and "AIM: ON" or "AIM: OFF"
     AimB.BackgroundColor3 = S.Aim and Color3.fromRGB(0, 145, 220) or Color3.fromRGB(65, 65, 78)
 end)
-LagB.MouseButton1Click:Connect(function()
+LagB.Activated:Connect(function()
     S.Lag = not S.Lag
     if S.Lag then FixLag() end
     LagB.Text = S.Lag and "FIX LAG: ON" or "FIX LAG: OFF"
     LagB.BackgroundColor3 = S.Lag and Color3.fromRGB(105, 45, 200) or Color3.fromRGB(65, 65, 78)
 end)
-KillB.MouseButton1Click:Connect(function()
+KillB.Activated:Connect(function()
     S.NoKill = not S.NoKill
     if S.NoKill then HideKillBanners() end
     KillB.Text = S.NoKill and "XOA KILL: ON" or "XOA KILL: OFF"
     KillB.BackgroundColor3 = S.NoKill and Color3.fromRGB(205, 90, 30) or Color3.fromRGB(65, 65, 78)
 end)
-ArmB.MouseButton1Click:Connect(function()
+ArmB.Activated:Connect(function()
     S.Armed = not S.Armed
     ArmB.Text = S.Armed and "MACRO: ON" or "MACRO: OFF"
     ArmB.BackgroundColor3 = S.Armed and Color3.fromRGB(0, 185, 110) or Color3.fromRGB(200, 50, 60)
     AutoBtn.Visible = S.Armed
     if S.Armed then SetOpen(false) end
-end)
-AutoBtn.MouseButton1Click:Connect(function()
-    if S.Armed and not S.Running then
-        AutoBtn.Text = "DANG CHAY..."
-        task.spawn(function() RunCombo() AutoBtn.Text = "AUTO COMBO" end)
-    end
 end)
 UserInputService.InputBegan:Connect(function(inp, proc)
     if not proc and inp.KeyCode == Enum.KeyCode.RightControl then SetOpen(not S.Open) end
