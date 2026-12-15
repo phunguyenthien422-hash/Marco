@@ -29,16 +29,16 @@ local S = {
     Lag = true,
     NoKill = true,
     Running = false,
-    HoldSec = 1.35,      -- Longer hold so skills like Light X finish charging
+    DefaultHold = 1.2,
     TapSec = 0.04,
     Settle = 0.05,
-    Gap = 0.14,
+    Gap = 0.16,
     Range = 220,
-    ScanRate = 0.05,
+    ScanRate = 0.08,
     LastScan = 0,
     Target = nil,
     Sel = nil,
-    Queue = {},
+    Queue = {},   -- { Id, Cat, Key, Hold, HoldSec }
     Btns = {},
     Conns = {}
 }
@@ -57,42 +57,46 @@ local Hints = {
     Gun   = {"Gun", "Rifle", "Pistol", "Bow"}
 }
 
--- Drag-safe button helper: ignores click if finger/mouse dragged more than 8px
-local function MakeDragSafe(btn, onTap)
+-- Only drags when the input starts on THIS button and moves past 8px; never moves from other fingers
+local function BindFixedButton(btn, onTap)
+    local activeInput = nil
     local dragging = false
     local moved = false
-    local startPos = Vector2.zero
-    local originGuiPos = btn.Position
+    local startScreenPos = Vector2.zero
+    local startGuiPos = btn.Position
 
     btn.InputBegan:Connect(function(inp)
+        if activeInput ~= nil then return end
         if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            activeInput = inp
             dragging = true
             moved = false
-            startPos = Vector2.new(inp.Position.X, inp.Position.Y)
-            originGuiPos = btn.Position
+            startScreenPos = Vector2.new(inp.Position.X, inp.Position.Y)
+            startGuiPos = btn.Position
         end
     end)
 
     UserInputService.InputChanged:Connect(function(inp)
-        if not dragging then return end
+        if not dragging or inp ~= activeInput then return end
         if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
             local cur = Vector2.new(inp.Position.X, inp.Position.Y)
-            local delta = cur - startPos
+            local delta = cur - startScreenPos
             if delta.Magnitude > 8 then
                 moved = true
                 btn.Position = UDim2.new(
-                    originGuiPos.X.Scale,
-                    originGuiPos.X.Offset + delta.X,
-                    originGuiPos.Y.Scale,
-                    originGuiPos.Y.Offset + delta.Y
+                    startGuiPos.X.Scale,
+                    startGuiPos.X.Offset + delta.X,
+                    startGuiPos.Y.Scale,
+                    startGuiPos.Y.Offset + delta.Y
                 )
             end
         end
     end)
 
     UserInputService.InputEnded:Connect(function(inp)
-        if not dragging then return end
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+        if inp ~= activeInput then return end
+        activeInput = nil
+        if dragging then
             dragging = false
             if not moved and onTap then
                 onTap()
@@ -124,7 +128,10 @@ end
 
 local function GetAimPart(model)
     if not model then return nil end
-    return model:FindFirstChild("HumanoidRootPart") or model:FindFirstChild("UpperTorso") or model:FindFirstChild("Torso") or model:FindFirstChild("Head")
+    return model:FindFirstChild("HumanoidRootPart")
+        or model:FindFirstChild("UpperTorso")
+        or model:FindFirstChild("Torso")
+        or model:FindFirstChild("Head")
 end
 
 local function FindTarget(force)
@@ -167,48 +174,37 @@ local function FindTarget(force)
     return best
 end
 
--- Aim directly at target continuously during combo & hold skills
-local function AimAtTargetPart(part)
-    if not S.Aim or not part or not part.Parent then return end
-    local curCam = workspace.CurrentCamera
-    if not curCam then return end
-    pcall(function()
-        curCam.CameraType = Enum.CameraType.Custom
-        local camPos = curCam.CFrame.Position
-        curCam.CFrame = CFrame.lookAt(camPos, part.Position)
-    end)
-
-    local char = LP.Character
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    if root then
-        pcall(function()
-            local lookFlat = Vector3.new(part.Position.X, root.Position.Y, part.Position.Z)
-            if (lookFlat - root.Position).Magnitude > 0.05 then
-                root.CFrame = CFrame.lookAt(root.Position, lookFlat)
-            end
-        end)
+RunService.RenderStepped:Connect(function()
+    if not S.Running or not S.Aim then return end
+    local part = FindTarget(false) or S.Target
+    if part and part.Parent then
+        S.Target = part
+        local curCam = workspace.CurrentCamera
+        if curCam then
+            pcall(function()
+                curCam.CFrame = CFrame.lookAt(curCam.CFrame.Position, part.Position)
+            end)
+        end
+        local char = LP.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if root then
+            pcall(function()
+                local flatPos = Vector3.new(part.Position.X, root.Position.Y, part.Position.Z)
+                if (flatPos - root.Position).Magnitude > 0.05 then
+                    root.CFrame = CFrame.lookAt(root.Position, flatPos)
+                end
+            end)
+        end
     end
-end
+end)
 
-local function PressKey(key, hold)
+local function PressKey(key, hold, holdSec)
     if not VIM then return end
     local kc = Enum.KeyCode[key]
     if not kc then return end
-    local totalTime = hold and S.HoldSec or S.TapSec
-    local elapsed = 0
-
+    local dur = hold and (holdSec or S.DefaultHold) or S.TapSec
     pcall(function() VIM:SendKeyEvent(true, kc, false, game) end)
-    while elapsed < totalTime do
-        if S.Aim then
-            local liveTarget = FindTarget(false) or S.Target
-            if liveTarget and liveTarget.Parent then
-                S.Target = liveTarget
-                AimAtTargetPart(liveTarget)
-            end
-        end
-        local dt = task.wait(0.03)
-        elapsed += (dt or 0.03)
-    end
+    task.wait(dur)
     pcall(function() VIM:SendKeyEvent(false, kc, false, game) end)
 end
 
@@ -216,10 +212,15 @@ local function RunCombo()
     if S.Running or #S.Queue == 0 then return end
     S.Running = true
 
-    local chain = {}
+    local chain = table.create(#S.Queue)
     for i = 1, #S.Queue do
         local x = S.Queue[i]
-        chain[i] = { Cat = x.Cat, Key = x.Key, Hold = x.Hold }
+        chain[i] = {
+            Cat = x.Cat,
+            Key = x.Key,
+            Hold = x.Hold == true,
+            HoldSec = x.HoldSec or S.DefaultHold
+        }
     end
 
     S.Target = FindTarget(true)
@@ -228,47 +229,21 @@ local function RunCombo()
         if not S.Armed then break end
         local step = chain[i]
 
-        if S.Aim then
-            local t = FindTarget(true) or S.Target
-            if t and t.Parent then
-                S.Target = t
-                AimAtTargetPart(t)
-            end
-        end
-
         EquipCat(step.Cat)
         if S.Settle > 0 then
-            local sElapsed = 0
-            while sElapsed < S.Settle do
-                if S.Aim and S.Target and S.Target.Parent then
-                    AimAtTargetPart(S.Target)
-                end
-                sElapsed += (task.wait(0.02) or 0.02)
-            end
+            task.wait(S.Settle)
         end
 
-        PressKey(step.Key, step.Hold)
+        PressKey(step.Key, step.Hold, step.HoldSec)
 
         if i < #chain and S.Gap > 0 then
-            local gElapsed = 0
-            while gElapsed < S.Gap do
-                if S.Aim and S.Target and S.Target.Parent then
-                    AimAtTargetPart(S.Target)
-                end
-                gElapsed += (task.wait(0.02) or 0.02)
-            end
+            task.wait(S.Gap)
         end
     end
 
     S.Target = nil
     S.Running = false
 end
-
-RunService.RenderStepped:Connect(function()
-    if S.Running and S.Aim and S.Target and S.Target.Parent then
-        AimAtTargetPart(S.Target)
-    end
-end)
 
 local function FixLag()
     pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
@@ -347,21 +322,35 @@ end
 
 local Panel = Instance.new("Frame")
 Panel.Name = "MainPanel"
-Panel.Size = UDim2.new(0, 450, 0, 390)
-Panel.Position = UDim2.new(0.5, -225, 0.5, -195)
+Panel.Size = UDim2.new(0, 464, 0, 434)
+Panel.Position = UDim2.new(0.5, -232, 0.5, -217)
 Panel.BackgroundColor3 = Color3.fromRGB(18, 18, 23)
 Panel.ZIndex = 10
 Panel.Visible = S.Open
 Panel.Active = true
 Panel.Parent = Gui
 Instance.new("UICorner", Panel).CornerRadius = UDim.new(0, 10)
-MakeDragSafe(Panel, nil)
+BindFixedButton(Panel, nil)
 
-local ToggleHub = MkBtn(Gui, "[X] AN HUB", UDim2.new(0, 114, 0, 38), UDim2.new(0.04, 0, 0.22, 0), Color3.fromRGB(28, 28, 36), 100)
+-- Green circular MACRO hub toggle button
+local ToggleHub = Instance.new("TextButton")
+ToggleHub.Name = "MacroCircleBtn"
+ToggleHub.Size = UDim2.new(0, 56, 0, 56)
+ToggleHub.Position = UDim2.new(0.04, 0, 0.22, 0)
+ToggleHub.BackgroundColor3 = Color3.fromRGB(0, 195, 115)
+ToggleHub.Text = "MACRO"
+ToggleHub.TextColor3 = Color3.fromRGB(12, 16, 14)
+ToggleHub.Font = Enum.Font.GothamBlack
+ToggleHub.TextSize = 11
+ToggleHub.ZIndex = 100
 ToggleHub.Active = true
+ToggleHub.Parent = Gui
+Instance.new("UICorner", ToggleHub).CornerRadius = UDim.new(1, 0)
 
-local AutoBtn = MkBtn(Gui, "AUTO COMBO", UDim2.new(0, 140, 0, 46), UDim2.new(0.75, 0, 0.45, 0), Color3.fromRGB(0, 200, 130), 100)
-AutoBtn.TextColor3 = Color3.fromRGB(15, 15, 20)
+-- Locked COMBO trigger button (stays put unless dragged directly)
+local AutoBtn = MkBtn(Gui, "COMBO", UDim2.new(0, 126, 0, 44), UDim2.new(0.76, 0, 0.45, 0), Color3.fromRGB(0, 195, 115), 100)
+AutoBtn.TextColor3 = Color3.fromRGB(12, 16, 14)
+AutoBtn.TextSize = 13
 AutoBtn.Visible = S.Armed
 AutoBtn.Active = true
 
@@ -378,12 +367,96 @@ Info.ZIndex = 15
 Info.Parent = Panel
 Instance.new("UICorner", Info).CornerRadius = UDim.new(0, 6)
 
+local SliderBox = Instance.new("Frame")
+SliderBox.Size = UDim2.new(1, -20, 0, 34)
+SliderBox.Position = UDim2.new(0, 10, 1, -150)
+SliderBox.BackgroundColor3 = Color3.fromRGB(26, 26, 33)
+SliderBox.ZIndex = 15
+SliderBox.Parent = Panel
+Instance.new("UICorner", SliderBox).CornerRadius = UDim.new(0, 6)
+
+local SliderLabel = Instance.new("TextLabel")
+SliderLabel.Size = UDim2.new(0.46, 0, 1, 0)
+SliderLabel.Position = UDim2.new(0, 8, 0, 0)
+SliderLabel.BackgroundTransparency = 1
+SliderLabel.Text = "GIAY HOLD CHIEU: 1.20s"
+SliderLabel.TextColor3 = Color3.fromRGB(255, 205, 90)
+SliderLabel.Font = Enum.Font.GothamBold
+SliderLabel.TextSize = 11
+SliderLabel.TextXAlignment = Enum.TextXAlignment.Left
+SliderLabel.ZIndex = 16
+SliderLabel.Parent = SliderBox
+
+local Track = Instance.new("Frame")
+Track.Size = UDim2.new(0.50, -10, 0, 10)
+Track.Position = UDim2.new(0.48, 0, 0.5, -5)
+Track.BackgroundColor3 = Color3.fromRGB(50, 50, 64)
+Track.ZIndex = 16
+Track.Parent = SliderBox
+Instance.new("UICorner", Track).CornerRadius = UDim.new(0, 5)
+
+local Fill = Instance.new("Frame")
+Fill.Size = UDim2.new(0.38, 0, 1, 0)
+Fill.BackgroundColor3 = Color3.fromRGB(220, 145, 20)
+Fill.ZIndex = 17
+Fill.Parent = Track
+Instance.new("UICorner", Fill).CornerRadius = UDim.new(0, 5)
+
 local ClearB = MkBtn(Panel, "XOA", UDim2.new(0, 64, 0, 34), UDim2.new(1, -74, 0, 8), Color3.fromRGB(170, 45, 55), 20)
-local HoldB = MkBtn(Panel, "HOLD: --", UDim2.new(0.48, -10, 0, 32), UDim2.new(0, 10, 1, -112), Color3.fromRGB(60, 60, 72), 20)
-local AimB  = MkBtn(Panel, "AIM: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0.52, 0, 1, -112), Color3.fromRGB(0, 145, 220), 20)
-local LagB  = MkBtn(Panel, "FIX LAG: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0, 10, 1, -74), Color3.fromRGB(105, 45, 200), 20)
-local KillB = MkBtn(Panel, "XOA KILL: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0.52, 0, 1, -74), Color3.fromRGB(205, 90, 30), 20)
+local HoldB = MkBtn(Panel, "HOLD: --", UDim2.new(0.48, -10, 0, 32), UDim2.new(0, 10, 1, -110), Color3.fromRGB(60, 60, 72), 20)
+local AimB  = MkBtn(Panel, "AIM: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0.52, 0, 1, -110), Color3.fromRGB(0, 145, 220), 20)
+local LagB  = MkBtn(Panel, "FIX LAG: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0, 10, 1, -72), Color3.fromRGB(105, 45, 200), 20)
+local KillB = MkBtn(Panel, "XOA KILL: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0.52, 0, 1, -72), Color3.fromRGB(205, 90, 30), 20)
 local ArmB  = MkBtn(Panel, "MACRO: ON", UDim2.new(1, -20, 0, 32), UDim2.new(0, 10, 1, -36), Color3.fromRGB(0, 185, 110), 20)
+
+local function SetSelectedHoldSec(val)
+    local clamped = math.clamp(math.floor(val * 20 + 0.5) / 20, 0.10, 3.00)
+    local ratio = (clamped - 0.10) / (3.00 - 0.10)
+    Fill.Size = UDim2.new(math.clamp(ratio, 0, 1), 0, 1, 0)
+
+    if #S.Queue == 0 then
+        S.DefaultHold = clamped
+        SliderLabel.Text = string.format("GIAY HOLD MAC DINH: %.2fs", clamped)
+        return
+    end
+
+    local step = S.Queue[S.Sel or #S.Queue]
+    if step then
+        step.HoldSec = clamped
+        step.Hold = true
+        SliderLabel.Text = string.format("HOLD #%d %s[%s]: %.2fs", S.Sel or #S.Queue, step.Cat, step.Key, clamped)
+    end
+end
+
+local draggingSlider = false
+local sliderTouch = nil
+local function UpdateSliderFromPos(px)
+    local absX = Track.AbsolutePosition.X
+    local absW = math.max(Track.AbsoluteSize.X, 1)
+    local alpha = math.clamp((px - absX) / absW, 0, 1)
+    SetSelectedHoldSec(0.10 + alpha * (3.00 - 0.10))
+end
+
+Track.InputBegan:Connect(function(inp)
+    if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+        sliderTouch = inp
+        draggingSlider = true
+        UpdateSliderFromPos(inp.Position.X)
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(inp)
+    if draggingSlider and inp == sliderTouch and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+        UpdateSliderFromPos(inp.Position.X)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(inp)
+    if inp == sliderTouch then
+        sliderTouch = nil
+        draggingSlider = false
+    end
+end)
 
 local function RefreshUI()
     for _, b in pairs(S.Btns) do
@@ -395,13 +468,15 @@ local function RefreshUI()
         Info.Text = "COMBO: [Chon skill -> Bam HOLD]"
         HoldB.Text = "HOLD: --"
         HoldB.BackgroundColor3 = Color3.fromRGB(60, 60, 72)
+        SliderLabel.Text = string.format("GIAY HOLD MAC DINH: %.2fs", S.DefaultHold)
         return
     end
     if not S.Sel or S.Sel > #S.Queue then S.Sel = #S.Queue end
     local parts = {}
     for i = 1, #S.Queue do
         local x = S.Queue[i]
-        parts[i] = string.format("%d.%s[%s]%s", i, x.Cat, x.Key, x.Hold and "(H)" or "")
+        local sec = x.HoldSec or S.DefaultHold
+        parts[i] = string.format("%d.%s[%s]%s", i, x.Cat, x.Key, x.Hold and string.format("(%.1fs)", sec) or "")
         local ref = S.Btns[x.Id]
         if ref then
             ref.obj.BackgroundColor3 = x.Hold and Color3.fromRGB(215, 140, 20) or Color3.fromRGB(0, 180, 115)
@@ -411,8 +486,12 @@ local function RefreshUI()
     Info.Text = "COMBO: " .. table.concat(parts, " -> ")
     local cur = S.Queue[S.Sel]
     if cur then
+        local sec = cur.HoldSec or S.DefaultHold
         HoldB.Text = string.format("HOLD #%d %s[%s]: %s", S.Sel, cur.Cat, cur.Key, cur.Hold and "ON" or "OFF")
         HoldB.BackgroundColor3 = cur.Hold and Color3.fromRGB(215, 140, 20) or Color3.fromRGB(65, 65, 80)
+        SliderLabel.Text = string.format("HOLD #%d %s[%s]: %.2fs", S.Sel, cur.Cat, cur.Key, sec)
+        local ratio = math.clamp((sec - 0.10) / (3.00 - 0.10), 0, 1)
+        Fill.Size = UDim2.new(ratio, 0, 1, 0)
     end
 end
 
@@ -455,7 +534,13 @@ for _, cat in ipairs(Cats) do
                 table.remove(S.Queue, found)
                 S.Sel = #S.Queue > 0 and #S.Queue or nil
             else
-                table.insert(S.Queue, { Id = id, Cat = cat.Name, Key = k, Hold = false })
+                table.insert(S.Queue, {
+                    Id = id,
+                    Cat = cat.Name,
+                    Key = k,
+                    Hold = false,
+                    HoldSec = S.DefaultHold
+                })
                 S.Sel = #S.Queue
             end
             RefreshUI()
@@ -466,17 +551,19 @@ end
 local function SetOpen(v)
     S.Open = v
     Panel.Visible = v
-    ToggleHub.Text = v and "[X] AN HUB" or "[+] MO HUB"
 end
 
-MakeDragSafe(ToggleHub, function()
+BindFixedButton(ToggleHub, function()
     SetOpen(not S.Open)
 end)
 
-MakeDragSafe(AutoBtn, function()
+BindFixedButton(AutoBtn, function()
     if S.Armed and not S.Running then
         AutoBtn.Text = "DANG CHAY..."
-        task.spawn(function() RunCombo() AutoBtn.Text = "AUTO COMBO" end)
+        task.spawn(function()
+            RunCombo()
+            AutoBtn.Text = "COMBO"
+        end)
     end
 end)
 
@@ -484,35 +571,12 @@ ClearB.Activated:Connect(function() table.clear(S.Queue) RefreshUI() end)
 HoldB.Activated:Connect(function()
     if #S.Queue == 0 then return end
     local step = S.Queue[S.Sel or #S.Queue]
-    if step then step.Hold = not step.Hold RefreshUI() end
+    if step then
+        step.Hold = not step.Hold
+        RefreshUI()
+    end
 end)
 AimB.Activated:Connect(function()
     S.Aim = not S.Aim
     AimB.Text = S.Aim and "AIM: ON" or "AIM: OFF"
-    AimB.BackgroundColor3 = S.Aim and Color3.fromRGB(0, 145, 220) or Color3.fromRGB(65, 65, 78)
-end)
-LagB.Activated:Connect(function()
-    S.Lag = not S.Lag
-    if S.Lag then FixLag() end
-    LagB.Text = S.Lag and "FIX LAG: ON" or "FIX LAG: OFF"
-    LagB.BackgroundColor3 = S.Lag and Color3.fromRGB(105, 45, 200) or Color3.fromRGB(65, 65, 78)
-end)
-KillB.Activated:Connect(function()
-    S.NoKill = not S.NoKill
-    if S.NoKill then HideKillBanners() end
-    KillB.Text = S.NoKill and "XOA KILL: ON" or "XOA KILL: OFF"
-    KillB.BackgroundColor3 = S.NoKill and Color3.fromRGB(205, 90, 30) or Color3.fromRGB(65, 65, 78)
-end)
-ArmB.Activated:Connect(function()
-    S.Armed = not S.Armed
-    ArmB.Text = S.Armed and "MACRO: ON" or "MACRO: OFF"
-    ArmB.BackgroundColor3 = S.Armed and Color3.fromRGB(0, 185, 110) or Color3.fromRGB(200, 50, 60)
-    AutoBtn.Visible = S.Armed
-    if S.Armed then SetOpen(false) end
-end)
-UserInputService.InputBegan:Connect(function(inp, proc)
-    if not proc and inp.KeyCode == Enum.KeyCode.RightControl then SetOpen(not S.Open) end
-end)
-
-task.spawn(FixLag)
-task.spawn(HideKillBanners)
+    AimB.BackgroundColor3 = S.Aim and Color3.fromRGB(0, 145, 220) o
