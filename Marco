@@ -1,0 +1,373 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local VIM = nil
+pcall(function() VIM = game:GetService("VirtualInputManager") end)
+
+local LP = Players.LocalPlayer
+local Cam = workspace.CurrentCamera
+
+local function GetParent()
+    if type(gethui) == "function" then
+        local ok, ui = pcall(gethui)
+        if ok and ui then return ui end
+    end
+    local pg = LP and LP:FindFirstChildOfClass("PlayerGui")
+    return pg or game:GetService("CoreGui")
+end
+
+local RootUi = GetParent()
+for _, v in ipairs(RootUi:GetChildren()) do
+    if v.Name == "AxiomHub" then v:Destroy() end
+end
+
+local S = {
+    Open = true, Armed = true, Aim = true, Lag = true, NoKill = true,
+    Running = false, HoldSec = 0.65, TapSec = 0.035, Settle = 0.05, Gap = 0.14,
+    Range = 175, ScanRate = 0.12, LastScan = 0, Target = nil, Sel = nil,
+    Queue = {}, Btns = {}, Conns = {}
+}
+
+local Cats = {
+    { Name = "Melee", Label = "VO",    Keys = {"Z", "X", "C"} },
+    { Name = "Fruit", Label = "TRAI",  Keys = {"Z", "X", "C", "V", "F"} },
+    { Name = "Sword", Label = "KIEM",  Keys = {"Z", "X"} },
+    { Name = "Gun",   Label = "SUNG",  Keys = {"Z", "X"} }
+}
+
+local Hints = {
+    Melee = {"Melee", "Combat", "Fighting"},
+    Fruit = {"Blox Fruit", "Fruit"},
+    Sword = {"Sword", "Katana", "Blade"},
+    Gun   = {"Gun", "Rifle", "Pistol", "Bow"}
+}
+
+local function EquipCat(cat)
+    local c = LP.Character
+    local h = c and c:FindFirstChildOfClass("Humanoid")
+    local bp = LP:FindFirstChild("Backpack")
+    if not c or not h or not bp then return false end
+    local hs = Hints[cat] or {cat}
+    local function match(t)
+        if not t:IsA("Tool") then return false end
+        if string.find(t.Name, cat, 1, true) then return true end
+        for _, k in ipairs(hs) do
+            if t.ToolTip == k or string.find(t.Name, k, 1, true) then return true end
+        end
+        return false
+    end
+    for _, i in ipairs(c:GetChildren()) do if match(i) then return true end end
+    for _, i in ipairs(bp:GetChildren()) do
+        if match(i) then pcall(function() h:EquipTool(i) end) return true end
+    end
+    return false
+end
+
+local function FindTarget(force)
+    if not S.Aim then S.Target = nil return nil end
+    local now = os.clock()
+    if not force and (now - S.LastScan) < S.ScanRate then return S.Target end
+    S.LastScan = now
+    local c = LP.Character
+    local r = c and c:FindFirstChild("HumanoidRootPart")
+    if not r then S.Target = nil return nil end
+    local p0 = r.Position
+    local best, bestSq = nil, S.Range * S.Range
+    local function scan(m)
+        if not m or m == c then return end
+        local tr = m:FindFirstChild("HumanoidRootPart")
+        local th = m:FindFirstChildOfClass("Humanoid")
+        if tr and th and th.Health > 0 then
+            local d = tr.Position - p0
+            local sq = d.X*d.X + d.Y*d.Y + d.Z*d.Z
+            if sq <= bestSq then bestSq = sq best = tr end
+        end
+    end
+    for _, pl in ipairs(Players:GetPlayers()) do if pl ~= LP then scan(pl.Character) end end
+    local ef = workspace:FindFirstChild("Enemies")
+    if ef then for _, e in ipairs(ef:GetChildren()) do scan(e) end end
+    S.Target = best
+    return best
+end
+
+local function PressKey(key, hold)
+    if not VIM then return end
+    local kc = Enum.KeyCode[key]
+    if not kc then return end
+    local t = hold and S.HoldSec or S.TapSec
+    pcall(function() VIM:SendKeyEvent(true, kc, false, game) end)
+    task.wait(t)
+    pcall(function() VIM:SendKeyEvent(false, kc, false, game) end)
+end
+
+local function RunCombo()
+    if S.Running or #S.Queue == 0 then return end
+    S.Running = true
+    local chain = {}
+    for i = 1, #S.Queue do
+        local x = S.Queue[i]
+        chain[i] = { Cat = x.Cat, Key = x.Key, Hold = x.Hold }
+    end
+    S.Target = FindTarget(true)
+    for i = 1, #chain do
+        if not S.Armed then break end
+        local step = chain[i]
+        if S.Aim then
+            local t = FindTarget(false)
+            if t and t.Parent then S.Target = t end
+        end
+        EquipCat(step.Cat)
+        if S.Settle > 0 then task.wait(S.Settle) end
+        PressKey(step.Key, step.Hold)
+        if i < #chain and S.Gap > 0 then task.wait(S.Gap) end
+    end
+    S.Target = nil
+    S.Running = false
+end
+
+RunService.RenderStepped:Connect(function()
+    if S.Running and S.Aim and S.Target and S.Target.Parent and Cam then
+        pcall(function() Cam.CFrame = CFrame.lookAt(Cam.CFrame.Position, S.Target.Position) end)
+    end
+end)
+
+local function FixLag()
+    pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+    pcall(function()
+        Lighting.GlobalShadows = false
+        Lighting.FogEnd = 9e9
+        for _, e in ipairs(Lighting:GetChildren()) do
+            if e:IsA("PostEffect") or e:IsA("Atmosphere") or e:IsA("Sky") then e.Enabled = false end
+        end
+    end)
+    local function clean(o)
+        pcall(function()
+            if o:IsA("BasePart") then
+                o.Material = Enum.Material.SmoothPlastic
+                o.Reflectance = 0
+                if o.Name ~= "HumanoidRootPart" then o.CastShadow = false end
+            elseif o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") or o:IsA("Fire") or o:IsA("Smoke") then
+                o.Enabled = false
+            elseif o:IsA("Decal") or o:IsA("Texture") then
+                o.Transparency = 1
+            end
+        end)
+    end
+    for _, d in ipairs(workspace:GetDescendants()) do clean(d) end
+    workspace.DescendantAdded:Connect(function(d) if S.Lag then clean(d) end end)
+end
+
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "AxiomHub"
+Gui.ResetOnSpawn = false
+Gui.IgnoreGuiInset = true
+Gui.DisplayOrder = 999999
+pcall(function() if syn and syn.protect_gui then syn.protect_gui(Gui) end end)
+Gui.Parent = RootUi
+
+local function HideKillBanners()
+    local pg = LP and LP:FindFirstChildOfClass("PlayerGui")
+    if not pg then return end
+    local function hide(o)
+        if not o:IsA("GuiObject") or o:IsDescendantOf(Gui) then return end
+        local n = string.lower(o.Name)
+        local hit = string.find(n, "kill", 1, true) or string.find(n, "ko", 1, true) or string.find(n, "defeat", 1, true) or string.find(n, "bounty", 1, true) or string.find(n, "notify", 1, true)
+        if not hit and o:IsA("TextLabel") then
+            local tx = string.lower(o.Text or "")
+            hit = string.find(tx, "ha guc", 1, true) or string.find(tx, "tieu diet", 1, true) or string.find(tx, "defeated", 1, true)
+        end
+        if hit then
+            pcall(function() o.Visible = false end)
+            table.insert(S.Conns, o:GetPropertyChangedSignal("Visible"):Connect(function()
+                if S.NoKill and o.Visible then pcall(function() o.Visible = false end) end
+            end))
+        end
+    end
+    for _, d in ipairs(pg:GetDescendants()) do hide(d) end
+    table.insert(S.Conns, pg.DescendantAdded:Connect(function(d) if S.NoKill then hide(d) end end))
+end
+
+local function MkBtn(parent, txt, size, pos, col, z)
+    local b = Instance.new("TextButton")
+    b.Text = txt
+    b.Size = size
+    b.Position = pos
+    b.BackgroundColor3 = col
+    b.TextColor3 = Color3.new(1, 1, 1)
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 11
+    b.ZIndex = z or 20
+    b.Parent = parent
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    return b
+end
+
+local ToggleHub = MkBtn(Gui, "[X] AN HUB", UDim2.new(0, 110, 0, 36), UDim2.new(0.04, 0, 0.22, 0), Color3.fromRGB(28, 28, 36), 50)
+ToggleHub.Active = true
+ToggleHub.Draggable = true
+
+local AutoBtn = MkBtn(Gui, "AUTO COMBO", UDim2.new(0, 140, 0, 46), UDim2.new(0.75, 0, 0.45, 0), Color3.fromRGB(0, 200, 130), 50)
+AutoBtn.TextColor3 = Color3.fromRGB(15, 15, 20)
+AutoBtn.Visible = S.Armed
+AutoBtn.Active = true
+AutoBtn.Draggable = true
+
+local Panel = Instance.new("Frame")
+Panel.Size = UDim2.new(0, 450, 0, 390)
+Panel.Position = UDim2.new(0.5, -225, 0.5, -195)
+Panel.BackgroundColor3 = Color3.fromRGB(18, 18, 23)
+Panel.ZIndex = 10
+Panel.Visible = S.Open
+Panel.Active = true
+Panel.Draggable = true
+Panel.Parent = Gui
+Instance.new("UICorner", Panel).CornerRadius = UDim.new(0, 10)
+
+local Info = Instance.new("TextLabel")
+Info.Size = UDim2.new(1, -90, 0, 34)
+Info.Position = UDim2.new(0, 10, 0, 8)
+Info.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+Info.Text = "COMBO: [Chon skill -> Bam HOLD]"
+Info.TextColor3 = Color3.new(1, 1, 1)
+Info.Font = Enum.Font.Code
+Info.TextSize = 11
+Info.TextWrapped = true
+Info.ZIndex = 15
+Info.Parent = Panel
+Instance.new("UICorner", Info).CornerRadius = UDim.new(0, 6)
+
+local ClearB = MkBtn(Panel, "XOA", UDim2.new(0, 64, 0, 34), UDim2.new(1, -74, 0, 8), Color3.fromRGB(170, 45, 55), 20)
+local HoldB = MkBtn(Panel, "HOLD: --", UDim2.new(0.48, -10, 0, 32), UDim2.new(0, 10, 1, -112), Color3.fromRGB(60, 60, 72), 20)
+local AimB  = MkBtn(Panel, "AIM: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0.52, 0, 1, -112), Color3.fromRGB(0, 145, 220), 20)
+local LagB  = MkBtn(Panel, "FIX LAG: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0, 10, 1, -74), Color3.fromRGB(105, 45, 200), 20)
+local KillB = MkBtn(Panel, "XOA KILL: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0.52, 0, 1, -74), Color3.fromRGB(205, 90, 30), 20)
+local ArmB  = MkBtn(Panel, "MACRO: ON", UDim2.new(1, -20, 0, 32), UDim2.new(0, 10, 1, -36), Color3.fromRGB(0, 185, 110), 20)
+
+local function RefreshUI()
+    for _, b in pairs(S.Btns) do
+        b.obj.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
+        b.obj.Text = b.key
+    end
+    if #S.Queue == 0 then
+        S.Sel = nil
+        Info.Text = "COMBO: [Chon skill -> Bam HOLD]"
+        HoldB.Text = "HOLD: --"
+        HoldB.BackgroundColor3 = Color3.fromRGB(60, 60, 72)
+        return
+    end
+    if not S.Sel or S.Sel > #S.Queue then S.Sel = #S.Queue end
+    local parts = {}
+    for i = 1, #S.Queue do
+        local x = S.Queue[i]
+        parts[i] = string.format("%d.%s[%s]%s", i, x.Cat, x.Key, x.Hold and "(H)" or "")
+        local ref = S.Btns[x.Id]
+        if ref then
+            ref.obj.BackgroundColor3 = x.Hold and Color3.fromRGB(215, 140, 20) or Color3.fromRGB(0, 180, 115)
+            ref.obj.Text = string.format("%s#%d%s", x.Key, i, x.Hold and "H" or "")
+        end
+    end
+    Info.Text = "COMBO: " .. table.concat(parts, " -> ")
+    local cur = S.Queue[S.Sel]
+    if cur then
+        HoldB.Text = string.format("HOLD #%d %s[%s]: %s", S.Sel, cur.Cat, cur.Key, cur.Hold and "ON" or "OFF")
+        HoldB.BackgroundColor3 = cur.Hold and Color3.fromRGB(215, 140, 20) or Color3.fromRGB(65, 65, 80)
+    end
+end
+
+local List = Instance.new("Frame")
+List.Size = UDim2.new(1, -20, 0, 196)
+List.Position = UDim2.new(0, 10, 0, 50)
+List.BackgroundTransparency = 1
+List.ZIndex = 15
+List.Parent = Panel
+Instance.new("UIListLayout", List).Padding = UDim.new(0, 6)
+
+for _, cat in ipairs(Cats) do
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 44)
+    row.BackgroundColor3 = Color3.fromRGB(26, 26, 33)
+    row.ZIndex = 15
+    row.Parent = List
+    Instance.new("UICorner", row).CornerRadius = UDim.new(0, 7)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(0, 76, 1, 0)
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = cat.Label
+    lbl.TextColor3 = Color3.new(1, 1, 1)
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 12
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.ZIndex = 16
+    lbl.Parent = row
+
+    for idx, k in ipairs(cat.Keys) do
+        local id = cat.Name .. "_" .. k
+        local btn = MkBtn(row, k, UDim2.new(0, 54, 0, 28), UDim2.new(0, 88 + (idx - 1) * 60, 0.5, -14), Color3.fromRGB(40, 40, 50), 20)
+        S.Btns[id] = { obj = btn, key = k }
+        btn.Activated:Connect(function()
+            local found
+            for i = 1, #S.Queue do if S.Queue[i].Id == id then found = i break end end
+            if found then
+                table.remove(S.Queue, found)
+                S.Sel = #S.Queue > 0 and #S.Queue or nil
+            else
+                table.insert(S.Queue, { Id = id, Cat = cat.Name, Key = k, Hold = false })
+                S.Sel = #S.Queue
+            end
+            RefreshUI()
+        end)
+    end
+end
+
+local function SetOpen(v)
+    S.Open = v
+    Panel.Visible = v
+    ToggleHub.Text = v and "[X] AN HUB" or "[+] MO HUB"
+end
+
+ToggleHub.Activated:Connect(function() SetOpen(not S.Open) end)
+ClearB.Activated:Connect(function() table.clear(S.Queue) RefreshUI() end)
+HoldB.Activated:Connect(function()
+    if #S.Queue == 0 then return end
+    local step = S.Queue[S.Sel or #S.Queue]
+    if step then step.Hold = not step.Hold RefreshUI() end
+end)
+AimB.Activated:Connect(function()
+    S.Aim = not S.Aim
+    AimB.Text = S.Aim and "AIM: ON" or "AIM: OFF"
+    AimB.BackgroundColor3 = S.Aim and Color3.fromRGB(0, 145, 220) or Color3.fromRGB(65, 65, 78)
+end)
+LagB.Activated:Connect(function()
+    S.Lag = not S.Lag
+    if S.Lag then FixLag() end
+    LagB.Text = S.Lag and "FIX LAG: ON" or "FIX LAG: OFF"
+    LagB.BackgroundColor3 = S.Lag and Color3.fromRGB(105, 45, 200) or Color3.fromRGB(65, 65, 78)
+end)
+KillB.Activated:Connect(function()
+    S.NoKill = not S.NoKill
+    if S.NoKill then HideKillBanners() end
+    KillB.Text = S.NoKill and "XOA KILL: ON" or "XOA KILL: OFF"
+    KillB.BackgroundColor3 = S.NoKill and Color3.fromRGB(205, 90, 30) or Color3.fromRGB(65, 65, 78)
+end)
+ArmB.Activated:Connect(function()
+    S.Armed = not S.Armed
+    ArmB.Text = S.Armed and "MACRO: ON" or "MACRO: OFF"
+    ArmB.BackgroundColor3 = S.Armed and Color3.fromRGB(0, 185, 110) or Color3.fromRGB(200, 50, 60)
+    AutoBtn.Visible = S.Armed
+    if S.Armed then SetOpen(false) end
+end)
+AutoBtn.Activated:Connect(function()
+    if S.Armed and not S.Running then
+        AutoBtn.Text = "DANG CHAY..."
+        task.spawn(function() RunCombo() AutoBtn.Text = "AUTO COMBO" end)
+    end
+end)
+UserInputService.InputBegan:Connect(function(inp, proc)
+    if not proc and inp.KeyCode == Enum.KeyCode.RightControl then SetOpen(not S.Open) end
+end)
+
+task.spawn(FixLag)
+task.spawn(HideKillBanners)
