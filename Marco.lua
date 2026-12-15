@@ -38,7 +38,7 @@ local S = {
     LastScan = 0,
     Target = nil,
     Sel = nil,
-    Queue = {},   -- { Id, Cat, Key, Hold, HoldSec }
+    Queue = {},
     Btns = {},
     Conns = {}
 }
@@ -57,31 +57,27 @@ local Hints = {
     Gun   = {"Gun", "Rifle", "Pistol", "Bow"}
 }
 
--- Only drags when the input starts on THIS button and moves past 8px; never moves from other fingers
 local function BindFixedButton(btn, onTap)
-    local activeInput = nil
     local dragging = false
     local moved = false
-    local startScreenPos = Vector2.zero
+    local startPos = Vector2.zero
     local startGuiPos = btn.Position
 
     btn.InputBegan:Connect(function(inp)
-        if activeInput ~= nil then return end
         if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            activeInput = inp
             dragging = true
             moved = false
-            startScreenPos = Vector2.new(inp.Position.X, inp.Position.Y)
+            startPos = Vector2.new(inp.Position.X, inp.Position.Y)
             startGuiPos = btn.Position
         end
     end)
 
     UserInputService.InputChanged:Connect(function(inp)
-        if not dragging or inp ~= activeInput then return end
+        if not dragging then return end
         if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
             local cur = Vector2.new(inp.Position.X, inp.Position.Y)
-            local delta = cur - startScreenPos
-            if delta.Magnitude > 8 then
+            local delta = cur - startPos
+            if delta.Magnitude > 10 then
                 moved = true
                 btn.Position = UDim2.new(
                     startGuiPos.X.Scale,
@@ -94,9 +90,8 @@ local function BindFixedButton(btn, onTap)
     end)
 
     UserInputService.InputEnded:Connect(function(inp)
-        if inp ~= activeInput then return end
-        activeInput = nil
-        if dragging then
+        if not dragging then return end
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
             dragging = false
             if not moved and onTap then
                 onTap()
@@ -326,13 +321,12 @@ Panel.Size = UDim2.new(0, 464, 0, 434)
 Panel.Position = UDim2.new(0.5, -232, 0.5, -217)
 Panel.BackgroundColor3 = Color3.fromRGB(18, 18, 23)
 Panel.ZIndex = 10
-Panel.Visible = S.Open
+Panel.Visible = true
 Panel.Active = true
 Panel.Parent = Gui
 Instance.new("UICorner", Panel).CornerRadius = UDim.new(0, 10)
 BindFixedButton(Panel, nil)
 
--- Green circular MACRO hub toggle button
 local ToggleHub = Instance.new("TextButton")
 ToggleHub.Name = "MacroCircleBtn"
 ToggleHub.Size = UDim2.new(0, 56, 0, 56)
@@ -344,14 +338,14 @@ ToggleHub.Font = Enum.Font.GothamBlack
 ToggleHub.TextSize = 11
 ToggleHub.ZIndex = 100
 ToggleHub.Active = true
+ToggleHub.Visible = true
 ToggleHub.Parent = Gui
 Instance.new("UICorner", ToggleHub).CornerRadius = UDim.new(1, 0)
 
--- Locked COMBO trigger button (stays put unless dragged directly)
 local AutoBtn = MkBtn(Gui, "COMBO", UDim2.new(0, 126, 0, 44), UDim2.new(0.76, 0, 0.45, 0), Color3.fromRGB(0, 195, 115), 100)
 AutoBtn.TextColor3 = Color3.fromRGB(12, 16, 14)
 AutoBtn.TextSize = 13
-AutoBtn.Visible = S.Armed
+AutoBtn.Visible = true
 AutoBtn.Active = true
 
 local Info = Instance.new("TextLabel")
@@ -429,7 +423,6 @@ local function SetSelectedHoldSec(val)
 end
 
 local draggingSlider = false
-local sliderTouch = nil
 local function UpdateSliderFromPos(px)
     local absX = Track.AbsolutePosition.X
     local absW = math.max(Track.AbsoluteSize.X, 1)
@@ -439,21 +432,19 @@ end
 
 Track.InputBegan:Connect(function(inp)
     if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-        sliderTouch = inp
         draggingSlider = true
         UpdateSliderFromPos(inp.Position.X)
     end
 end)
 
 UserInputService.InputChanged:Connect(function(inp)
-    if draggingSlider and inp == sliderTouch and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+    if draggingSlider and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
         UpdateSliderFromPos(inp.Position.X)
     end
 end)
 
 UserInputService.InputEnded:Connect(function(inp)
-    if inp == sliderTouch then
-        sliderTouch = nil
+    if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
         draggingSlider = false
     end
 end)
@@ -579,4 +570,29 @@ end)
 AimB.Activated:Connect(function()
     S.Aim = not S.Aim
     AimB.Text = S.Aim and "AIM: ON" or "AIM: OFF"
-    AimB.BackgroundColor3 = S.Aim and Color3.fromRGB(0, 145, 220) o
+    AimB.BackgroundColor3 = S.Aim and Color3.fromRGB(0, 145, 220) or Color3.fromRGB(65, 65, 78)
+end)
+LagB.Activated:Connect(function()
+    S.Lag = not S.Lag
+    if S.Lag then FixLag() end
+    LagB.Text = S.Lag and "FIX LAG: ON" or "FIX LAG: OFF"
+    LagB.BackgroundColor3 = S.Lag and Color3.fromRGB(105, 45, 200) or Color3.fromRGB(65, 65, 78)
+end)
+KillB.Activated:Connect(function()
+    S.NoKill = not S.NoKill
+    if S.NoKill then HideKillBanners() end
+    KillB.Text = S.NoKill and "XOA KILL: ON" or "XOA KILL: OFF"
+    KillB.BackgroundColor3 = S.NoKill and Color3.fromRGB(205, 90, 30) or Color3.fromRGB(65, 65, 78)
+end)
+ArmB.Activated:Connect(function()
+    S.Armed = not S.Armed
+    ArmB.Text = S.Armed and "MACRO: ON" or "MACRO: OFF"
+    ArmB.BackgroundColor3 = S.Armed and Color3.fromRGB(0, 185, 110) or Color3.fromRGB(200, 50, 60)
+    AutoBtn.Visible = S.Armed
+end)
+UserInputService.InputBegan:Connect(function(inp, proc)
+    if not proc and inp.KeyCode == Enum.KeyCode.RightControl then SetOpen(not S.Open) end
+end)
+
+task.spawn(FixLag)
+task.spawn(HideKillBanners)
