@@ -1,12 +1,14 @@
-Local Players = game:GetService("Players")
+local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Lighting = game:GetService("Lighting")
+
 local VIM = nil
-pcall(function() VIM = game:GetService("VirtualInputManager") end)
+pcall(function()
+    VIM = game:GetService("VirtualInputManager")
+end)
 
 local LP = Players.LocalPlayer
-local Cam = workspace.CurrentCamera
 
 local function GetParent()
     if type(gethui) == "function" then
@@ -14,19 +16,39 @@ local function GetParent()
         if ok and ui then return ui end
     end
     local pg = LP and LP:FindFirstChildOfClass("PlayerGui")
+    if not pg and LP then
+        pg = LP:WaitForChild("PlayerGui", 5)
+    end
     return pg or game:GetService("CoreGui")
 end
 
 local RootUi = GetParent()
 for _, v in ipairs(RootUi:GetChildren()) do
-    if v.Name == "AxiomHub" then v:Destroy() end
+    if v.Name == "AxiomHub" then
+        pcall(function() v:Destroy() end)
+    end
 end
 
 local S = {
-    Open = true, Armed = true, Aim = true, Lag = true, NoKill = true,
-    Running = false, RunId = 0, DefaultHold = 1.2, TapSec = 0.04,
-    Settle = 0.06, Gap = 0.16, Range = 220, ScanRate = 0.08,
-    LastScan = 0, Target = nil, Sel = nil, Queue = {}, Btns = {}, Conns = {}
+    Open = true,
+    Armed = true,
+    Aim = true,
+    Lag = true,
+    NoKill = true,
+    Running = false,
+    RunId = 0,
+    DefaultHold = 1.2,
+    TapSec = 0.04,
+    Settle = 0.06,
+    Gap = 0.16,
+    Range = 220,
+    ScanRate = 0.08,
+    LastScan = 0,
+    Target = nil,
+    Sel = nil,
+    Queue = {},
+    Btns = {},
+    Conns = {}
 }
 
 local Cats = {
@@ -48,18 +70,27 @@ local function EquipCat(cat)
     local h = c and c:FindFirstChildOfClass("Humanoid")
     local bp = LP:FindFirstChild("Backpack")
     if not c or not h or not bp then return false end
+
     local hs = Hints[cat] or {cat}
     local function match(t)
         if not t:IsA("Tool") then return false end
         if string.find(t.Name, cat, 1, true) then return true end
         for _, k in ipairs(hs) do
-            if t.ToolTip == k or string.find(t.Name, k, 1, true) then return true end
+            if t.ToolTip == k or string.find(t.Name, k, 1, true) then
+                return true
+            end
         end
         return false
     end
-    for _, i in ipairs(c:GetChildren()) do if match(i) then return true end end
+
+    for _, i in ipairs(c:GetChildren()) do
+        if match(i) then return true end
+    end
     for _, i in ipairs(bp:GetChildren()) do
-        if match(i) then pcall(function() h:EquipTool(i) end) return true end
+        if match(i) then
+            pcall(function() h:EquipTool(i) end)
+            return true
+        end
     end
     return false
 end
@@ -73,28 +104,50 @@ local function GetAimPart(model)
 end
 
 local function FindTarget(force)
-    if not S.Aim then S.Target = nil return nil end
+    if not S.Aim then
+        S.Target = nil
+        return nil
+    end
+
     local now = os.clock()
-    if not force and (now - S.LastScan) < S.ScanRate then return S.Target end
+    if not force and (now - S.LastScan) < S.ScanRate then
+        return S.Target
+    end
     S.LastScan = now
+
     local c = LP.Character
     local r = c and GetAimPart(c)
-    if not r then S.Target = nil return nil end
+    if not r then
+        S.Target = nil
+        return nil
+    end
+
     local p0 = r.Position
     local best, bestSq = nil, S.Range * S.Range
+
     local function scan(m)
         if not m or m == c then return end
         local part = GetAimPart(m)
         local th = m:FindFirstChildOfClass("Humanoid")
         if part and th and th.Health > 0 then
             local d = part.Position - p0
-            local sq = d.X*d.X + d.Y*d.Y + d.Z*d.Z
-            if sq <= bestSq then bestSq = sq best = part end
+            local sq = d.X * d.X + d.Y * d.Y + d.Z * d.Z
+            if sq <= bestSq then
+                bestSq = sq
+                best = part
+            end
         end
     end
-    for _, pl in ipairs(Players:GetPlayers()) do if pl ~= LP then scan(pl.Character) end end
+
+    for _, pl in ipairs(Players:GetPlayers()) do
+        if pl ~= LP then scan(pl.Character) end
+    end
+
     local ef = workspace:FindFirstChild("Enemies")
-    if ef then for _, e in ipairs(ef:GetChildren()) do scan(e) end end
+    if ef then
+        for _, e in ipairs(ef:GetChildren()) do scan(e) end
+    end
+
     S.Target = best
     return best
 end
@@ -106,7 +159,9 @@ RunService.RenderStepped:Connect(function()
         S.Target = part
         local curCam = workspace.CurrentCamera
         if curCam then
-            pcall(function() curCam.CFrame = CFrame.lookAt(curCam.CFrame.Position, part.Position) end)
+            pcall(function()
+                curCam.CFrame = CFrame.lookAt(curCam.CFrame.Position, part.Position)
+            end)
         end
         local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
         if root then
@@ -121,15 +176,19 @@ RunService.RenderStepped:Connect(function()
 end)
 
 local function ReleaseKey(kc)
-    if VIM and kc then pcall(function() VIM:SendKeyEvent(false, kc, false, game) end) end
+    if VIM and kc then
+        pcall(function() VIM:SendKeyEvent(false, kc, false, game) end)
+    end
 end
 
 local function PressKey(key, hold, holdSec, token)
     if not VIM then return end
     local kc = Enum.KeyCode[key]
     if not kc then return end
+
     local dur = hold and (holdSec or S.DefaultHold) or S.TapSec
     pcall(function() VIM:SendKeyEvent(true, kc, false, game) end)
+
     local t0 = os.clock()
     while (os.clock() - t0) < dur do
         if not S.Running or S.RunId ~= token or not S.Armed then
@@ -138,6 +197,7 @@ local function PressKey(key, hold, holdSec, token)
         end
         task.wait(0.02)
     end
+
     ReleaseKey(kc)
 end
 
@@ -146,12 +206,20 @@ local function RunCombo()
     S.Running = true
     S.RunId += 1
     local token = S.RunId
-    local chain = {}
+
+    local chain = table.create(#S.Queue)
     for i = 1, #S.Queue do
         local x = S.Queue[i]
-        chain[i] = { Cat = x.Cat, Key = x.Key, Hold = x.Hold == true, HoldSec = x.HoldSec or S.DefaultHold }
+        chain[i] = {
+            Cat = x.Cat,
+            Key = x.Key,
+            Hold = x.Hold == true,
+            HoldSec = x.HoldSec or S.DefaultHold
+        }
     end
+
     S.Target = FindTarget(true)
+
     for i = 1, #chain do
         if not S.Armed or S.RunId ~= token then break end
         local step = chain[i]
@@ -160,6 +228,7 @@ local function RunCombo()
         PressKey(step.Key, step.Hold, step.HoldSec, token)
         if i < #chain and S.Gap > 0 then task.wait(S.Gap) end
     end
+
     if S.RunId == token then
         S.Target = nil
         S.Running = false
@@ -172,16 +241,21 @@ local function FixLag()
         Lighting.GlobalShadows = false
         Lighting.FogEnd = 9e9
         for _, e in ipairs(Lighting:GetChildren()) do
-            if e:IsA("PostEffect") or e:IsA("Atmosphere") or e:IsA("Sky") then e.Enabled = false end
+            if e:IsA("PostEffect") or e:IsA("Atmosphere") or e:IsA("Sky") then
+                e.Enabled = false
+            end
         end
     end)
+
     local function clean(o)
         if o:IsA("GuiObject") or o:IsA("ScreenGui") then return end
         pcall(function()
             if o:IsA("BasePart") then
                 o.Material = Enum.Material.SmoothPlastic
                 o.Reflectance = 0
-                if o.Name ~= "HumanoidRootPart" then o.CastShadow = false end
+                if o.Name ~= "HumanoidRootPart" then
+                    o.CastShadow = false
+                end
             elseif o:IsA("ParticleEmitter") or o:IsA("Trail") or o:IsA("Beam") or o:IsA("Fire") or o:IsA("Smoke") then
                 o.Enabled = false
             elseif o:IsA("Decal") or o:IsA("Texture") then
@@ -189,8 +263,11 @@ local function FixLag()
             end
         end)
     end
+
     for _, d in ipairs(workspace:GetDescendants()) do clean(d) end
-    workspace.DescendantAdded:Connect(function(d) if S.Lag then clean(d) end end)
+    workspace.DescendantAdded:Connect(function(d)
+        if S.Lag then clean(d) end
+    end)
 end
 
 local Gui = Instance.new("ScreenGui")
@@ -198,37 +275,57 @@ Gui.Name = "AxiomHub"
 Gui.ResetOnSpawn = false
 Gui.IgnoreGuiInset = true
 Gui.DisplayOrder = 999999
-pcall(function() if syn and syn.protect_gui then syn.protect_gui(Gui) end end)
+pcall(function()
+    if syn and syn.protect_gui then syn.protect_gui(Gui) end
+end)
 Gui.Parent = RootUi
 
 local function HideKillBanners()
     local pg = LP and LP:FindFirstChildOfClass("PlayerGui")
     if not pg then return end
+
     local function hide(o)
         if not o:IsA("GuiObject") or o:IsDescendantOf(Gui) then return end
         local n = string.lower(o.Name)
-        if string.find(n, "skill", 1, true) or string.find(n, "ability", 1, true) or string.find(n, "hotbar", 1, true) or string.find(n, "tool", 1, true) then
+        if string.find(n, "skill", 1, true)
+            or string.find(n, "ability", 1, true)
+            or string.find(n, "hotbar", 1, true)
+            or string.find(n, "tool", 1, true) then
             return
         end
-        local hit = string.find(n, "kill", 1, true) or string.find(n, "ko", 1, true) or string.find(n, "defeat", 1, true) or string.find(n, "bounty", 1, true)
+
+        local hit = string.find(n, "kill", 1, true)
+            or string.find(n, "ko", 1, true)
+            or string.find(n, "defeat", 1, true)
+            or string.find(n, "bounty", 1, true)
+
         if not hit and o:IsA("TextLabel") then
             local tx = string.lower(o.Text or "")
-            hit = string.find(tx, "ha guc", 1, true) or string.find(tx, "tieu diet", 1, true) or string.find(tx, "defeated", 1, true)
+            hit = string.find(tx, "ha guc", 1, true)
+                or string.find(tx, "tieu diet", 1, true)
+                or string.find(tx, "defeated", 1, true)
         end
+
         if hit then
             pcall(function() o.Visible = false end)
             table.insert(S.Conns, o:GetPropertyChangedSignal("Visible"):Connect(function()
-                if S.NoKill and o.Visible then pcall(function() o.Visible = false end) end
+                if S.NoKill and o.Visible then
+                    pcall(function() o.Visible = false end)
+                end
             end))
         end
     end
+
     for _, d in ipairs(pg:GetDescendants()) do hide(d) end
-    table.insert(S.Conns, pg.DescendantAdded:Connect(function(d) if S.NoKill then hide(d) end end))
+    table.insert(S.Conns, pg.DescendantAdded:Connect(function(d)
+        if S.NoKill then hide(d) end
+    end))
 end
 
 local function BindFixedButton(btn, onTap)
     local activeInput, dragging, moved = nil, false, false
     local startScreen, startGui = Vector2.zero, btn.Position
+
     btn.InputBegan:Connect(function(inp)
         if activeInput ~= nil then return end
         if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
@@ -237,16 +334,23 @@ local function BindFixedButton(btn, onTap)
             startGui = btn.Position
         end
     end)
+
     UserInputService.InputChanged:Connect(function(inp)
         if not dragging or inp ~= activeInput then return end
         if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
             local delta = Vector2.new(inp.Position.X, inp.Position.Y) - startScreen
             if delta.Magnitude > 10 then
                 moved = true
-                btn.Position = UDim2.new(startGui.X.Scale, startGui.X.Offset + delta.X, startGui.Y.Scale, startGui.Y.Offset + delta.Y)
+                btn.Position = UDim2.new(
+                    startGui.X.Scale,
+                    startGui.X.Offset + delta.X,
+                    startGui.Y.Scale,
+                    startGui.Y.Offset + delta.Y
+                )
             end
         end
     end)
+
     UserInputService.InputEnded:Connect(function(inp)
         if inp ~= activeInput then return end
         activeInput = nil
@@ -354,11 +458,11 @@ Fill.Parent = Track
 Instance.new("UICorner", Fill).CornerRadius = UDim.new(0, 5)
 
 local ClearB = MkBtn(Panel, "XOA", UDim2.new(0, 64, 0, 34), UDim2.new(1, -74, 0, 8), Color3.fromRGB(170, 45, 55), 20)
-local HoldB = MkBtn(Panel, "HOLD: --", UDim2.new(0.48, -10, 0, 32), UDim2.new(0, 10, 1, -110), Color3.fromRGB(60, 60, 72), 20)
-local AimB  = MkBtn(Panel, "AIM: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0.52, 0, 1, -110), Color3.fromRGB(0, 145, 220), 20)
-local LagB  = MkBtn(Panel, "FIX LAG: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0, 10, 1, -72), Color3.fromRGB(105, 45, 200), 20)
-local KillB = MkBtn(Panel, "XOA KILL: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0.52, 0, 1, -72), Color3.fromRGB(205, 90, 30), 20)
-local ArmB  = MkBtn(Panel, "MACRO: ON", UDim2.new(1, -20, 0, 32), UDim2.new(0, 10, 1, -36), Color3.fromRGB(0, 185, 110), 20)
+local HoldB  = MkBtn(Panel, "HOLD: --", UDim2.new(0.48, -10, 0, 32), UDim2.new(0, 10, 1, -110), Color3.fromRGB(60, 60, 72), 20)
+local AimB   = MkBtn(Panel, "AIM: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0.52, 0, 1, -110), Color3.fromRGB(0, 145, 220), 20)
+local LagB   = MkBtn(Panel, "FIX LAG: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0, 10, 1, -72), Color3.fromRGB(105, 45, 200), 20)
+local KillB  = MkBtn(Panel, "XOA KILL: ON", UDim2.new(0.48, -10, 0, 32), UDim2.new(0.52, 0, 1, -72), Color3.fromRGB(205, 90, 30), 20)
+local ArmB   = MkBtn(Panel, "MACRO: ON", UDim2.new(1, -20, 0, 32), UDim2.new(0, 10, 1, -36), Color3.fromRGB(0, 185, 110), 20)
 
 local function SetSelectedHoldSec(val)
     local clamped = math.clamp(math.floor(val * 20 + 0.5) / 20, 0.10, 3.00)
@@ -389,11 +493,13 @@ Track.InputBegan:Connect(function(inp)
         UpdateSliderFromPos(inp.Position.X)
     end
 end)
+
 UserInputService.InputChanged:Connect(function(inp)
     if draggingSlider and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
         UpdateSliderFromPos(inp.Position.X)
     end
 end)
+
 UserInputService.InputEnded:Connect(function(inp)
     if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
         draggingSlider = false
@@ -470,12 +576,20 @@ for _, cat in ipairs(Cats) do
         S.Btns[id] = { obj = btn, key = k }
         btn.Activated:Connect(function()
             local found
-            for i = 1, #S.Queue do if S.Queue[i].Id == id then found = i break end end
+            for i = 1, #S.Queue do
+                if S.Queue[i].Id == id then found = i break end
+            end
             if found then
                 table.remove(S.Queue, found)
                 S.Sel = #S.Queue > 0 and #S.Queue or nil
             else
-                table.insert(S.Queue, { Id = id, Cat = cat.Name, Key = k, Hold = false, HoldSec = S.DefaultHold })
+                table.insert(S.Queue, {
+                    Id = id,
+                    Cat = cat.Name,
+                    Key = k,
+                    Hold = false,
+                    HoldSec = S.DefaultHold
+                })
                 S.Sel = #S.Queue
             end
             RefreshUI()
@@ -488,37 +602,66 @@ local function SetOpen(v)
     Panel.Visible = v
 end
 
-BindFixedButton(ToggleHub, function() SetOpen(not S.Open) end)
+BindFixedButton(ToggleHub, function()
+    SetOpen(not S.Open)
+end)
+
 BindFixedButton(AutoBtn, function()
     if S.Armed and not S.Running then
         AutoBtn.Text = "DANG CHAY..."
-        task.spawn(function() RunCombo() AutoBtn.Text = "COMBO" end)
+        task.spawn(function()
+            RunCombo()
+            AutoBtn.Text = "COMBO"
+        end)
     end
 end)
-ClearB.Activated:Connect(function() table.clear(S.Queue) RefreshUI() end)
+
+ClearB.Activated:Connect(function()
+    table.clear(S.Queue)
+    RefreshUI()
+end)
+
 HoldB.Activated:Connect(function()
     if #S.Queue == 0 then return end
     local step = S.Queue[S.Sel or #S.Queue]
-    if step then step.Hold = not step.Hold RefreshUI() end
+    if step then
+        step.Hold = not step.Hold
+        RefreshUI()
+    end
 end)
+
 AimB.Activated:Connect(function()
     S.Aim = not S.Aim
     AimB.Text = S.Aim and "AIM: ON" or "AIM: OFF"
     AimB.BackgroundColor3 = S.Aim and Color3.fromRGB(0, 145, 220) or Color3.fromRGB(65, 65, 78)
 end)
+
 LagB.Activated:Connect(function()
     S.Lag = not S.Lag
     if S.Lag then FixLag() end
     LagB.Text = S.Lag and "FIX LAG: ON" or "FIX LAG: OFF"
     LagB.BackgroundColor3 = S.Lag and Color3.fromRGB(105, 45, 200) or Color3.fromRGB(65, 65, 78)
 end)
+
 KillB.Activated:Connect(function()
     S.NoKill = not S.NoKill
     if S.NoKill then HideKillBanners() end
     KillB.Text = S.NoKill and "XOA KILL: ON" or "XOA KILL: OFF"
     KillB.BackgroundColor3 = S.NoKill and Color3.fromRGB(205, 90, 30) or Color3.fromRGB(65, 65, 78)
 end)
+
 ArmB.Activated:Connect(function()
     S.Armed = not S.Armed
     ArmB.Text = S.Armed and "MACRO: ON" or "MACRO: OFF"
-    ArmB.Ac
+    ArmB.BackgroundColor3 = S.Armed and Color3.fromRGB(0, 185, 110) or Color3.fromRGB(200, 50, 60)
+    AutoBtn.Visible = S.Armed
+end)
+
+UserInputService.InputBegan:Connect(function(inp, proc)
+    if not proc and inp.KeyCode == Enum.KeyCode.RightControl then
+        SetOpen(not S.Open)
+    end
+end)
+
+task.spawn(FixLag)
+task.spawn(HideKillBanners)
