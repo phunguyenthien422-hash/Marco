@@ -65,6 +65,16 @@ local Hints = {
     Gun   = {"Gun", "Rifle", "Pistol", "Bow"}
 }
 
+local function WaitEquipped(tool, timeout)
+    local t0 = os.clock()
+    local char = LP.Character
+    while char and tool and tool.Parent ~= char and (os.clock() - t0) < timeout do
+        task.wait(0.02)
+        char = LP.Character
+    end
+    return char and tool and tool.Parent == char
+end
+
 local function EquipCat(cat)
     local c = LP.Character
     local h = c and c:FindFirstChildOfClass("Humanoid")
@@ -89,6 +99,7 @@ local function EquipCat(cat)
     for _, i in ipairs(bp:GetChildren()) do
         if match(i) then
             pcall(function() h:EquipTool(i) end)
+            WaitEquipped(i, 0.25)
             return true
         end
     end
@@ -186,6 +197,7 @@ local function PressKey(key, hold, holdSec, token)
     local kc = Enum.KeyCode[key]
     if not kc then return end
 
+    ReleaseKey(kc)
     local dur = hold and (holdSec or S.DefaultHold) or S.TapSec
     pcall(function() VIM:SendKeyEvent(true, kc, false, game) end)
 
@@ -224,9 +236,11 @@ local function RunCombo()
         if not S.Armed or S.RunId ~= token then break end
         local step = chain[i]
         EquipCat(step.Cat)
-        if S.Settle > 0 then task.wait(S.Settle) end
+        task.wait(math.max(S.Settle, 0.12))
         PressKey(step.Key, step.Hold, step.HoldSec, token)
-        if i < #chain and S.Gap > 0 then task.wait(S.Gap) end
+        if i < #chain then
+            task.wait(math.max(S.Gap, 0.24))
+        end
     end
 
     if S.RunId == token then
@@ -603,7 +617,7 @@ local function SetOpen(v)
 end
 
 BindFixedButton(ToggleHub, function()
-    SetOpen(not S.Open)
+        SetOpen(not S.Open)
 end)
 
 BindFixedButton(AutoBtn, function()
