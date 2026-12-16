@@ -65,25 +65,18 @@ local Hints = {
     Gun   = {"Gun", "Rifle", "Pistol", "Bow"}
 }
 
-local function WaitEquipped(tool, timeout)
-    local t0 = os.clock()
+local function IsToolEquipped(tool)
     local char = LP.Character
-    while char and tool and tool.Parent ~= char and (os.clock() - t0) < timeout do
-        task.wait(0.02)
-        char = LP.Character
-    end
-    return char and tool and tool.Parent == char
+    return char ~= nil and tool ~= nil and tool.Parent == char
 end
 
-local function EquipCat(cat)
-    local c = LP.Character
-    local h = c and c:FindFirstChildOfClass("Humanoid")
+local function FindCatTool(cat)
+    local char = LP.Character
     local bp = LP:FindFirstChild("Backpack")
-    if not c or not h or not bp then return false end
-
     local hs = Hints[cat] or {cat}
+
     local function match(t)
-        if not t:IsA("Tool") then return false end
+        if not t or not t:IsA("Tool") then return false end
         if string.find(t.Name, cat, 1, true) then return true end
         for _, k in ipairs(hs) do
             if t.ToolTip == k or string.find(t.Name, k, 1, true) then
@@ -93,17 +86,43 @@ local function EquipCat(cat)
         return false
     end
 
-    for _, i in ipairs(c:GetChildren()) do
-        if match(i) then return true end
-    end
-    for _, i in ipairs(bp:GetChildren()) do
-        if match(i) then
-            pcall(function() h:EquipTool(i) end)
-            WaitEquipped(i, 0.25)
-            return true
+    if char then
+        for _, i in ipairs(char:GetChildren()) do
+            if match(i) then return i end
         end
     end
-    return false
+    if bp then
+        for _, i in ipairs(bp:GetChildren()) do
+            if match(i) then return i end
+        end
+    end
+    return nil
+end
+
+local function EquipCatStrict(cat)
+    local char = LP.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not char or not hum then return false end
+
+    local tool = FindCatTool(cat)
+    if not tool then return false end
+
+    if IsToolEquipped(tool) then
+        return true
+    end
+
+    for _ = 1, 3 do
+        pcall(function() hum:EquipTool(tool) end)
+        local t0 = os.clock()
+        while (os.clock() - t0) < 0.28 do
+            if IsToolEquipped(tool) then
+                return true
+            end
+            task.wait(0.02)
+        end
+    end
+
+    return IsToolEquipped(tool)
 end
 
 local function GetAimPart(model)
@@ -192,13 +211,15 @@ local function ReleaseKey(kc)
     end
 end
 
-local function PressKey(key, hold, holdSec, token)
+local function PressKeyStrict(key, hold, holdSec, token)
     if not VIM then return end
     local kc = Enum.KeyCode[key]
     if not kc then return end
 
     ReleaseKey(kc)
-    local dur = hold and (holdSec or S.DefaultHold) or S.TapSec
+    task.wait(0.03)
+
+    local dur = hold and (holdSec or S.DefaultHold) or math.max(S.TapSec, 0.06)
     pcall(function() VIM:SendKeyEvent(true, kc, false, game) end)
 
     local t0 = os.clock()
@@ -235,11 +256,14 @@ local function RunCombo()
     for i = 1, #chain do
         if not S.Armed or S.RunId ~= token then break end
         local step = chain[i]
-        EquipCat(step.Cat)
-        task.wait(math.max(S.Settle, 0.12))
-        PressKey(step.Key, step.Hold, step.HoldSec, token)
+
+        EquipCatStrict(step.Cat)
+        task.wait(math.max(S.Settle, 0.16))
+
+        PressKeyStrict(step.Key, step.Hold, step.HoldSec, token)
+
         if i < #chain then
-            task.wait(math.max(S.Gap, 0.24))
+            task.wait(math.max(S.Gap, 0.30))
         end
     end
 
@@ -283,7 +307,6 @@ local function FixLag()
         if S.Lag then clean(d) end
     end)
 end
-
 local Gui = Instance.new("ScreenGui")
 Gui.Name = "AxiomHub"
 Gui.ResetOnSpawn = false
@@ -617,7 +640,7 @@ local function SetOpen(v)
 end
 
 BindFixedButton(ToggleHub, function()
-        SetOpen(not S.Open)
+    SetOpen(not S.Open)
 end)
 
 BindFixedButton(AutoBtn, function()
